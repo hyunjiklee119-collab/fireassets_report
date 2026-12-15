@@ -93,11 +93,40 @@
       </div>
 
       <!-- 검색 및 필터 영역 -->
-      <div class="space-y-2">
+      <div class="space-y-2.5">
+        <!-- 자재명/규격 통합 검색창 -->
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
           <input type="text" id="searchInput" oninput="renderInventory()" placeholder="자재명, 제조사, 규격 검색..." 
-            class="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 shadow-sm">
+            class="w-full pl-10 pr-8 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 shadow-sm">
+          <button type="button" id="clearSearchBtn" onclick="clearSearchInput()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+            <i data-lucide="x-circle" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- [개선됨] 자재 구분(카테고리) 드롭다운 + 키워드 검색 콤보박스 -->
+        <div class="relative" id="categoryComboContainer">
+          <div class="flex items-center bg-white border border-slate-200 rounded-xl shadow-sm focus-within:ring-2 focus-within:ring-slate-900 overflow-hidden">
+            <div class="pl-3 pr-2 py-2.5 bg-slate-100/80 border-r border-slate-200 flex items-center gap-1.5 text-xs font-bold text-slate-700 shrink-0">
+              <i data-lucide="layers" class="w-3.5 h-3.5 text-red-600"></i>
+              <span>구분</span>
+            </div>
+            <input type="text" id="categorySearchInput" 
+              onfocus="openCategoryDropdown()" 
+              oninput="onCategoryKeywordInput()" 
+              placeholder="전체 구분 (선택 또는 키워드 입력)"
+              class="w-full px-3 py-2.5 text-xs font-semibold text-slate-800 bg-transparent focus:outline-none">
+            <button type="button" id="clearCategoryBtn" onclick="resetCategoryFilter(event)" class="hidden px-2 text-slate-400 hover:text-red-500" title="구분 필터 초기화">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+            <button type="button" onclick="toggleCategoryDropdown(event)" class="px-3 py-2.5 text-slate-400 hover:text-slate-700 border-l border-slate-100">
+              <i data-lucide="chevron-down" id="categoryChevron" class="w-4 h-4 transition-transform duration-200"></i>
+            </button>
+          </div>
+
+          <!-- 드롭다운 목록 패널 -->
+          <div id="categoryDropdownList" class="hidden absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg max-h-56 overflow-y-auto z-20 divide-y divide-slate-100">
+          </div>
         </div>
 
         <!-- 보관위치 필터 칩 -->
@@ -105,9 +134,6 @@
 
         <!-- 자재상태 필터 칩 -->
         <div id="conditionFilters" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
-
-        <!-- 구분(카테고리) 필터 칩 -->
-        <div id="categoryFilters" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
       </div>
 
       <!-- 재고 카드 리스트 -->
@@ -198,7 +224,7 @@
             <option value="부분자재">부분자재 (표시면·본체 등 일부 부속만 이동)</option>
           </select>
           <p class="text-[11px] text-amber-700 leading-relaxed">
-            * 상태를 <strong>'재사용'</strong> 또는 <strong>'부분자재'</strong>로 변경하여 이동하면 출발 창고의 기존 재고가 차감되고, 도착 창고에 해당 상태 품목으로 자동 분류·입고됩니다.
+            - 상태를 <strong>'재사용'</strong> 또는 <strong>'부분자재'</strong>로 변경하여 이동하면 출발 창고의 기존 재고가 차감되고, 도착 창고에 해당 상태 품목으로 자동 분류·입고됩니다.
           </p>
         </div>
 
@@ -383,7 +409,8 @@
       materials: [],
       logs: [],
       selectedLocation: '전체',
-      selectedCategory: '전체',
+      selectedCategory: '전체', // 드롭다운에서 정확히 선택된 구분
+      categoryKeyword: '',       // 구분 입력창에 타이핑한 검색 키워드
       selectedCondition: '전체',
       onlyLowStock: false,
       currentTxType: '출고'
@@ -399,6 +426,14 @@
       if (savedManager) {
         document.getElementById('txManager').value = savedManager;
       }
+
+      // 콤보박스 외부 영역 클릭 시 드롭다운 닫기
+      document.addEventListener('click', (e) => {
+        const container = document.getElementById('categoryComboContainer');
+        if (container && !container.contains(e.target)) {
+          closeCategoryDropdown();
+        }
+      });
 
       updateConnectionStatusUI();
       loadData(false);
@@ -460,6 +495,7 @@
       hideLoading();
       document.getElementById('refreshIcon').classList.remove('animate-spin');
       renderFilters();
+      renderCategoryDropdown();
       renderInventory();
       populateFormSelects();
       renderLogs();
@@ -485,6 +521,136 @@
     }
 
     // =========================================================================
+    // [탭 1] 구분(카테고리) 드롭다운 + 키워드 콤보박스 제어
+    // =========================================================================
+    function openCategoryDropdown() {
+      const dropdown = document.getElementById('categoryDropdownList');
+      const chevron = document.getElementById('categoryChevron');
+      dropdown.classList.remove('hidden');
+      chevron.classList.add('rotate-180');
+      renderCategoryDropdown();
+    }
+
+    function closeCategoryDropdown() {
+      const dropdown = document.getElementById('categoryDropdownList');
+      const chevron = document.getElementById('categoryChevron');
+      if (dropdown) dropdown.classList.add('hidden');
+      if (chevron) chevron.classList.remove('rotate-180');
+    }
+
+    function toggleCategoryDropdown(e) {
+      e.stopPropagation();
+      const dropdown = document.getElementById('categoryDropdownList');
+      if (dropdown.classList.contains('hidden')) {
+        openCategoryDropdown();
+      } else {
+        closeCategoryDropdown();
+      }
+    }
+
+    function onCategoryKeywordInput() {
+      const input = document.getElementById('categorySearchInput');
+      const val = input.value.trim();
+      appState.categoryKeyword = val;
+      // 사용자가 직접 텍스트를 입력 중일 때는 특정 카테고리 고정 선택 해제 후 키워드 매칭
+      appState.selectedCategory = '전체';
+      
+      updateCategoryClearBtn();
+      openCategoryDropdown();
+      renderInventory();
+    }
+
+    function selectCategoryFromDropdown(cat) {
+      const input = document.getElementById('categorySearchInput');
+      if (cat === '전체') {
+        appState.selectedCategory = '전체';
+        appState.categoryKeyword = '';
+        input.value = '';
+      } else {
+        appState.selectedCategory = cat;
+        appState.categoryKeyword = '';
+        input.value = cat;
+      }
+      updateCategoryClearBtn();
+      closeCategoryDropdown();
+      renderInventory();
+    }
+
+    function resetCategoryFilter(e) {
+      if (e) e.stopPropagation();
+      appState.selectedCategory = '전체';
+      appState.categoryKeyword = '';
+      document.getElementById('categorySearchInput').value = '';
+      updateCategoryClearBtn();
+      closeCategoryDropdown();
+      renderInventory();
+    }
+
+    function updateCategoryClearBtn() {
+      const clearBtn = document.getElementById('clearCategoryBtn');
+      const hasFilter = appState.selectedCategory !== '전체' || appState.categoryKeyword !== '';
+      if (hasFilter) {
+        clearBtn.classList.remove('hidden');
+      } else {
+        clearBtn.classList.add('hidden');
+      }
+    }
+
+    function renderCategoryDropdown() {
+      const listEl = document.getElementById('categoryDropdownList');
+      const keyword = appState.categoryKeyword.toLowerCase();
+
+      // 각 구분별 보유 품목 수 계산
+      const counts = {};
+      appState.materials.forEach(m => {
+        counts[m.category] = (counts[m.category] || 0) + 1;
+      });
+
+      const matchedCats = appState.categories.filter(cat => 
+        !keyword || cat.toLowerCase().includes(keyword)
+      );
+
+      let html = '';
+
+      // '전체 구분' 항목 (검색어가 없을 때 또는 '전체' 검색 시 최상단 노출)
+      if (!keyword || '전체'.includes(keyword)) {
+        const isAllSelected = appState.selectedCategory === '전체' && !keyword;
+        html += `
+          <button type="button" onclick="selectCategoryFromDropdown('전체')" 
+            class="w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between hover:bg-slate-50 transition ${isAllSelected ? 'bg-red-50/60 text-red-600 font-bold' : 'text-slate-700 font-medium'}">
+            <span>전체 구분 보기</span>
+            <span class="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold">${appState.materials.length}종</span>
+          </button>
+        `;
+      }
+
+      if (matchedCats.length === 0) {
+        html += `
+          <div class="px-3.5 py-3 text-xs text-slate-400 text-center">
+            일치하는 구분 항목이 없습니다.
+          </div>
+        `;
+      } else {
+        html += matchedCats.map(cat => {
+          const isSelected = appState.selectedCategory === cat;
+          const count = counts[cat] || 0;
+          return `
+            <button type="button" onclick="selectCategoryFromDropdown('${cat}')" 
+              class="w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between hover:bg-slate-50 transition ${isSelected ? 'bg-red-50/60 text-red-600 font-bold' : 'text-slate-700 font-medium'}">
+              <span class="flex items-center gap-2">
+                <span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-red-600' : 'bg-slate-300'}"></span>
+                ${cat}
+              </span>
+              <span class="text-[11px] px-1.5 py-0.5 rounded ${count > 0 ? 'bg-slate-100 text-slate-600' : 'bg-slate-50 text-slate-400'} font-semibold">${count}종</span>
+            </button>
+          `;
+        }).join('');
+      }
+
+      listEl.innerHTML = html;
+    }
+
+    // =========================================================================
     // [탭 1] 실시간 재고 렌더링 및 필터링
     // =========================================================================
     function renderFilters() {
@@ -501,13 +667,6 @@
         const active = appState.selectedCondition === cond;
         return `<button onclick="selectConditionFilter('${cond}')" class="px-2.5 py-1 rounded-md text-[11px] font-bold whitespace-nowrap transition ${active ? 'bg-amber-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${cond === '전체' ? '상태: 전체' : cond}</button>`;
       }).join('');
-
-      const catContainer = document.getElementById('categoryFilters');
-      const cats = ['전체', ...appState.categories];
-      catContainer.innerHTML = cats.map(cat => {
-        const active = appState.selectedCategory === cat;
-        return `<button onclick="selectCategoryFilter('${cat}')" class="px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition ${active ? 'bg-red-600 text-white' : 'bg-slate-200/70 text-slate-600 hover:bg-slate-200'}">${cat}</button>`;
-      }).join('');
     }
 
     function selectLocationFilter(loc) {
@@ -518,12 +677,6 @@
 
     function selectConditionFilter(cond) {
       appState.selectedCondition = cond;
-      renderFilters();
-      renderInventory();
-    }
-
-    function selectCategoryFilter(cat) {
-      appState.selectedCategory = cat;
       renderFilters();
       renderInventory();
     }
@@ -539,6 +692,12 @@
       renderInventory();
     }
 
+    function clearSearchInput() {
+      const input = document.getElementById('searchInput');
+      input.value = '';
+      renderInventory();
+    }
+
     function getConditionBadgeHtml(condition) {
       if (condition === '신품') {
         return `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100">신품</span>`;
@@ -551,6 +710,12 @@
 
     function renderInventory() {
       const keyword = document.getElementById('searchInput').value.trim().toLowerCase();
+      const clearSearchBtn = document.getElementById('clearSearchBtn');
+      if (keyword) {
+        clearSearchBtn.classList.remove('hidden');
+      } else {
+        clearSearchBtn.classList.add('hidden');
+      }
       
       let totalQty = 0;
       let lowStockCount = 0;
@@ -563,14 +728,29 @@
       document.getElementById('stat-total-qty').innerHTML = `${totalQty}<span class="text-xs font-normal text-slate-400 ml-0.5">개</span>`;
       document.getElementById('stat-low-stock').innerHTML = `${lowStockCount}<span class="text-xs font-normal text-red-400 ml-0.5">건</span>`;
 
+      const catKeyword = appState.categoryKeyword.toLowerCase();
+
       const filtered = appState.materials.filter(m => {
-        if (appState.selectedCategory !== '전체' && m.category !== appState.selectedCategory) return false;
+        // 1. 구분(카테고리) 필터링: 드롭다운 정확 선택 우선, 직접 키워드 입력 시 부분 일치 지원
+        if (appState.selectedCategory !== '전체') {
+          if (m.category !== appState.selectedCategory) return false;
+        } else if (catKeyword) {
+          if (!m.category.toLowerCase().includes(catKeyword)) return false;
+        }
+
+        // 2. 자재상태 필터링
         if (appState.selectedCondition !== '전체' && m.condition !== appState.selectedCondition) return false;
+
+        // 3. 보관위치 필터링
         if (appState.selectedLocation !== '전체') {
           const locQty = m.locations[appState.selectedLocation] || 0;
           if (locQty === 0) return false;
         }
+
+        // 4. 재고부족 필터링
         if (appState.onlyLowStock && !(m.totalStock <= m.safetyStock && m.safetyStock > 0)) return false;
+
+        // 5. 자재명/제조사/규격 통합 검색
         if (keyword) {
           const target = `${m.name} ${m.maker} ${m.spec} ${m.category} ${m.condition}`.toLowerCase();
           if (!target.includes(keyword)) return false;
@@ -581,8 +761,9 @@
       const listEl = document.getElementById('inventoryList');
       if (filtered.length === 0) {
         listEl.innerHTML = `
-          <div class="bg-white rounded-2xl p-8 text-center border border-slate-200/80">
+          <div class="bg-white rounded-2xl p-8 text-center border border-slate-200/80 space-y-2">
             <p class="text-sm font-medium text-slate-500">조건에 일치하는 자재가 없습니다.</p>
+            <button type="button" onclick="resetAllFilters()" class="text-xs font-bold text-red-600 hover:underline">모든 필터 초기화</button>
           </div>`;
         return;
       }
@@ -603,7 +784,7 @@
             <div class="flex justify-between items-start gap-2">
               <div class="space-y-1 flex-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-white">${m.category}</span>
+                  <span onclick="selectCategoryFromDropdown('${m.category}')" class="cursor-pointer text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white transition" title="이 구분으로 필터링">${m.category}</span>
                   ${getConditionBadgeHtml(m.condition)}
                   ${isLow ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-700">안전재고(${m.safetyStock}) 이하</span>` : ''}
                 </div>
@@ -633,6 +814,20 @@
           </div>
         `;
       }).join('');
+    }
+
+    function resetAllFilters() {
+      appState.selectedLocation = '전체';
+      appState.selectedCondition = '전체';
+      appState.selectedCategory = '전체';
+      appState.categoryKeyword = '';
+      appState.onlyLowStock = false;
+      document.getElementById('searchInput').value = '';
+      document.getElementById('categorySearchInput').value = '';
+      document.getElementById('card-low-stock').classList.remove('ring-2', 'ring-red-500', 'bg-red-50/40');
+      updateCategoryClearBtn();
+      renderFilters();
+      renderInventory();
     }
 
     function quickAction(code, type) {
